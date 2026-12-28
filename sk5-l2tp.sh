@@ -1,0 +1,331 @@
+#!/bin/bash
+# SOCKS5 + L2TP/IPsec 集成安装脚本（透明版，内容全可查）
+# 用法：
+#   改下面 ★★★ 六处，root 执行：
+#     bash sk5-l2tp-集成版.sh          # 两个都装
+#     bash sk5-l2tp-集成版.sh socks5   # 只装 SOCKS5
+#     bash sk5-l2tp-集成版.sh l2tp     # 只装 L2TP
+#     bash sk5-l2tp-集成版.sh uninstall
+set -euo pipefail
+
+# ================= ★★★ 在这里填写 =================
+socks_port="在这里填SK5端口"                    # ★★★ SOCKS5 端口 ★★★
+socks_user="在这里填SK5用户名"       # ★★★ SOCKS5 用户名 ★★★
+socks_pass="在这里填SK5密码"         # ★★★ SOCKS5 密码 ★★★
+l2tp_user="在这里填L2TP用户名"       # ★★★ L2TP 用户名 ★★★
+l2tp_pass="在这里填L2TP密码"         # ★★★ L2TP 密码 ★★★
+vpn_psk="在这里填预共享密钥"         # ★★★ L2TP 预共享密钥 PSK ★★★
+# L2TP 多用户（同一公网 IP，不同用户名连不同出口；留空=只用上面单个账号）
+# 两种连法都行：连主IP+不同用户名，或连出口IP本身+对应用户名；入口IP不影响出口，出口只认用户名
+# 格式每行一个: "用户名:密码:出口内网IP"  例: "ace1:123:10.0.0.11" "ace2:123:10.0.0.12"
+l2tp_users=()
+# ==================================================
+
+vpn_net="10.10.10.0/24"
+vpn_gw="10.10.10.1"
+vpn_range="10.10.10.10-10.10.10.100"
+MODE="${1:-all}"
+
+[ "$(id -u)" -eq 0 ] || { echo "请用 root 运行"; exit 1; }
+
+# ---------- 卸载 ----------
+if [ "$MODE" = "uninstall" ]; then
+  systemctl disable --now xray-socks strongswan xl2tpd 2>/dev/null || true
+  rm -f /etc/systemd/system/xray-socks.service /etc/xray/config.json
+  systemctl daemon-reload
+  echo "已卸载 SOCKS5 与 L2TP 服务（软件包保留）"
+  exit 0
+fi
+
+
+# ---------- 运行时自定义（直接回车用上面填的默认值） ----------
+if [ -t 0 ] && [ "$MODE" != "uninstall" ]; then
+  echo "自定义设置（直接回车保持默认）："
+  if [ "$MODE" = "all" ] || [ "$MODE" = "socks5" ]; then
+    read -rp "SOCKS5 端口 [$socks_port]: " _in; [ -n "$_in" ] && socks_port="$_in"
+    read -rp "SOCKS5 用户名 [$socks_user]: " _in; [ -n "$_in" ] && socks_user="$_in"
+    read -rp "SOCKS5 密码 [$socks_pass]: " _in; [ -n "$_in" ] && socks_pass="$_in"
+  fi
+  if [ "$MODE" = "all" ] || [ "$MODE" = "l2tp" ]; then
+    read -rp "L2TP 用户名 [$l2tp_user]: " _in; [ -n "$_in" ] && l2tp_user="$_in"
+    read -rp "L2TP 密码 [$l2tp_pass]: " _in; [ -n "$_in" ] && l2tp_pass="$_in"
+    read -rp "L2TP 预共享密钥 [$vpn_psk]: " _in; [ -n "$_in" ] && vpn_psk="$_in"
+    echo "L2TP 多用户（同一公网 IP 不同用户名走不同出口，直接回车结束添加）："
+    while true; do
+      read -rp "  添加用户 格式 用户名:密码:出口内网IP（回车结束）: " _u
+      [ -z "$_u" ] && break
+      l2tp_users+=("$_u")
+    done
+  fi
+  echo "----------------------------------------"
+fi
+
+if [ "$MODE" = "all" ] || [ "$MODE" = "socks5" ]; then
+  [ "$socks_user" != "在这里填SK5用户名" ] || { echo "先填 SOCKS5 用户名"; exit 1; }
+  [ "$socks_pass" != "在这里填SK5密码" ] || { echo "先填 SOCKS5 密码"; exit 1; }
+fi
+
+if [ "$MODE" = "all" ] || [ "$MODE" = "l2tp" ]; then
+  [ "$l2tp_user" != "在这里填L2TP用户名" ] || { echo "先填 L2TP 用户名"; exit 1; }
+  [ "$l2tp_pass" != "在这里填L2TP密码" ] || { echo "先填 L2TP 密码"; exit 1; }
+  [ "$vpn_psk" != "在这里填预共享密钥" ] || { echo "先填预共享密钥 PSK"; exit 1; }
+fi
+
+pub_ip=$(curl -s --max-time 8 https://api.ip.sb/ip || true)
+[ -n "$pub_ip" ] || pub_ip=$(hostname -I | awk '{print $1}')
+iface=$(ip route show default | awk '{print $5; exit}')
+echo "公网 IP: $pub_ip  默认网卡: $iface  模式: $MODE"
+
+# ============================================================
+install_socks5() {
+  echo "========== 安装 SOCKS5 =========="
+  for cmd in curl systemctl python3; do
+    command -v "$cmd" >/dev/null || { echo "需要 $cmd"; exit 1; }
+  done
+  if ! command -v xray >/dev/null && [ ! -x /usr/local/bin/xray ]; then
+    echo "安装 Xray（官方脚本，HTTPS）..."
+    bash -c "$(curl -L https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install
+  fi
+  XRAY_BIN="$(command -v xray || echo /usr/local/bin/xray)"
+  "$XRAY_BIN" version | head -1
+
+  mapfile -t bind_ips < <(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' || true)
+  [ ${#bind_ips[@]} -gt 0 ] || { echo "没探测到内网 IP"; exit 1; }
+  echo "绑定内网 IP: ${bind_ips[*]}"
+
+  mkdir -p /etc/xray
+  [ -f /etc/xray/config.json ] && cp /etc/xray/config.json "/etc/xray/config.json.bak.$(date +%Y%m%d%H%M%S)"
+  python3 - "$socks_port" "$socks_user" "$socks_pass" "${bind_ips[@]}" <<'PY' > /etc/xray/config.json.tmp
+import json, sys
+port, user, pw, ips = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4:]
+cfg = {"log": {"loglevel": "warning"}, "inbounds": [], "outbounds": [], "routing": {"rules": []}}
+for i, ip in enumerate(ips, 1):
+    cfg["inbounds"].append({
+        "listen": ip, "port": port, "protocol": "socks", "tag": f"in-{i}",
+        "settings": {"auth": "password", "udp": True,
+                     "accounts": [{"user": user, "pass": pw}]}
+    })
+    cfg["outbounds"].append({"protocol": "freedom", "tag": f"out-{i}", "sendThrough": ip})
+    cfg["routing"]["rules"].append({"type": "field", "inboundTag": [f"in-{i}"], "outboundTag": f"out-{i}"})
+print(json.dumps(cfg, indent=2))
+PY
+  mv /etc/xray/config.json.tmp /etc/xray/config.json
+  chmod 600 /etc/xray/config.json
+  "$XRAY_BIN" run -test -c /etc/xray/config.json
+
+  cat > /etc/systemd/system/xray-socks.service <<EOF
+[Unit]
+Description=Xray SOCKS5 Proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=$XRAY_BIN run -c /etc/xray/config.json
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=1000000
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable xray-socks >/dev/null
+  systemctl restart xray-socks
+  sleep 2
+  systemctl is-active --quiet xray-socks || { journalctl -u xray-socks -n 30 --no-pager; exit 1; }
+  echo "SOCKS5 服务运行中"
+
+  echo "自动检测公网 IP..."
+  SOCKS_LIST=""
+  for ip in "${bind_ips[@]}"; do
+    pub=$(curl -s --max-time 8 --interface "$ip" https://api.ip.sb/ip 2>/dev/null || true)
+    if [ -n "$pub" ]; then
+      echo "内网 $ip -> 公网 $pub"
+      SOCKS_LIST="${SOCKS_LIST}${pub}:$socks_port:$socks_user:$socks_pass
+"
+    else
+      echo "内网 $ip -> 公网检测失败（查云控制台 EIP 绑定）"
+    fi
+  done
+}
+
+# ============================================================
+install_l2tp() {
+  echo "========== 安装 L2TP/IPsec =========="
+  if command -v apt-get >/dev/null; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -y
+    apt-get install -y strongswan xl2tpd ppp iptables
+  elif command -v yum >/dev/null; then
+    yum install -y epel-release || true
+    yum install -y strongswan xl2tpd ppp iptables
+  elif command -v dnf >/dev/null; then
+    dnf install -y epel-release || true
+    dnf install -y strongswan xl2tpd ppp iptables
+  else
+    echo "不支持的系统（需要 apt/yum/dnf）"; exit 1
+  fi
+
+  sysctl -w net.ipv4.ip_forward=1 >/dev/null
+  grep -q '^net.ipv4.ip_forward' /etc/sysctl.conf 2>/dev/null \
+    && sed -i 's/^net.ipv4.ip_forward.*/net.ipv4.ip_forward=1/' /etc/sysctl.conf \
+    || echo 'net.ipv4.ip_forward=1' >> /etc/sysctl.conf
+  for f in /proc/sys/net/ipv4/conf/*/rp_filter; do echo 0 > "$f" 2>/dev/null || true; done
+
+  [ -f /etc/ipsec.conf ] && cp /etc/ipsec.conf "/etc/ipsec.conf.bak.$(date +%Y%m%d%H%M%S)"
+  cat > /etc/ipsec.conf <<EOF
+config setup
+    charondebug="ike 1, knl 1, cfg 0"
+    uniqueids=no
+
+conn %default
+    ikelifetime=60m
+    keylife=20m
+    rekeymargin=3m
+    keyingtries=1
+    keyexchange=ikev1
+    authby=secret
+
+conn L2TP-PSK
+    keyexchange=ikev1
+    authby=secret
+    auto=add
+    rekey=no
+    type=transport
+    left=%any
+    leftprotoport=17/1701
+    right=%any
+    rightprotoport=17/%any
+    ike=aes256-sha256-modp2048,aes256-sha1-modp2048,aes128-sha256-modp2048,aes128-sha1-modp2048,3des-sha1-modp2048,aes256-sha1-modp1024,aes128-sha1-modp1024,3des-sha1-modp1024
+    esp=aes256-sha256,aes256-sha1,aes128-sha256,aes128-sha1,3des-sha1
+    dpddelay=30
+    dpdtimeout=120
+    dpdaction=clear
+EOF
+  printf '%%any %%any : PSK "%s"\n' "$vpn_psk" > /etc/ipsec.secrets
+  chmod 600 /etc/ipsec.secrets
+
+  mkdir -p /etc/xl2tpd
+  [ -f /etc/xl2tpd/xl2tpd.conf ] && cp /etc/xl2tpd/xl2tpd.conf "/etc/xl2tpd/xl2tpd.conf.bak.$(date +%Y%m%d%H%M%S)"
+  cat > /etc/xl2tpd/xl2tpd.conf <<EOF
+[global]
+port = 1701
+access control = no
+
+[lns default]
+ip range = $vpn_range
+local ip = $vpn_gw
+require chap = yes
+refuse pap = yes
+require authentication = yes
+name = L2TP-VPN
+pppoptfile = /etc/ppp/options.xl2tpd
+length bit = yes
+EOF
+
+  cat > /etc/ppp/options.xl2tpd <<EOF
+ipcp-accept-local
+ipcp-accept-remote
+ms-dns 223.5.5.5
+ms-dns 8.8.8.8
+noccp
+auth
+idle 1800
+mtu 1280
+mru 1280
+nodefaultroute
+proxyarp
+EOF
+
+  # 账号写入 chap-secrets；多用户每人固定内网 IP，配合 SNAT 走各自出口
+  touch /etc/ppp/chap-secrets
+  L2TP_USER_LIST=""
+  if [ ${#l2tp_users[@]} -gt 0 ]; then
+    idx=11
+    for entry in "${l2tp_users[@]}"; do
+      u="${entry%%:*}"; rest="${entry#*:}"; pw="${rest%%:*}"; out_ip="${rest##*:}"
+      fixed_ip="10.10.10.$idx"; idx=$((idx+1))
+      grep -v "^$u[[:space:]]" /etc/ppp/chap-secrets > /etc/ppp/chap-secrets.tmp || true
+      mv /etc/ppp/chap-secrets.tmp /etc/ppp/chap-secrets
+      echo "$u L2TP-VPN $pw $fixed_ip" >> /etc/ppp/chap-secrets
+      # 该用户流量 SNAT 到指定出口内网 IP（映射到对应公网 IP）
+      iptables -t nat -C POSTROUTING -s "$fixed_ip" -o "$iface" -j SNAT --to-source "$out_ip" 2>/dev/null \
+        || iptables -t nat -A POSTROUTING -s "$fixed_ip" -o "$iface" -j SNAT --to-source "$out_ip"
+      pub_out=$(curl -s --max-time 8 --interface "$out_ip" https://api.ip.sb/ip 2>/dev/null || echo "$out_ip")
+      L2TP_USER_LIST="${L2TP_USER_LIST}$pub_ip/$u/$pw
+"
+      echo "L2TP 用户 $u -> 出口 $out_ip ($pub_out)"
+    done
+  else
+    grep -v "^$l2tp_user[[:space:]]" /etc/ppp/chap-secrets > /etc/ppp/chap-secrets.tmp || true
+    mv /etc/ppp/chap-secrets.tmp /etc/ppp/chap-secrets
+    echo "$l2tp_user L2TP-VPN $l2tp_pass *" >> /etc/ppp/chap-secrets
+  fi
+  chmod 600 /etc/ppp/chap-secrets
+
+  add_rule() { iptables -C "$@" 2>/dev/null || iptables -A "$@"; }
+  add_rule INPUT -p udp --dport 500 -j ACCEPT
+  add_rule INPUT -p udp --dport 4500 -j ACCEPT
+  add_rule INPUT -p udp --dport 1701 -j ACCEPT
+  add_rule FORWARD -s "$vpn_net" -j ACCEPT
+  add_rule FORWARD -d "$vpn_net" -j ACCEPT
+  iptables -t nat -C POSTROUTING -s "$vpn_net" -o "$iface" -j MASQUERADE 2>/dev/null \
+    || iptables -t nat -A POSTROUTING -s "$vpn_net" -o "$iface" -j MASQUERADE
+  command -v netfilter-persistent >/dev/null && netfilter-persistent save >/dev/null 2>&1 || true
+  command -v iptables-save >/dev/null && iptables-save > /etc/iptables.rules 2>/dev/null || true
+
+  # strongSwan 服务名各发行版不同：Debian/Ubuntu 叫 ipsec，CentOS 叫 strongswan
+  if systemctl list-unit-files 2>/dev/null | grep -q '^strongswan\.service'; then SWAN_SVC=strongswan
+  elif systemctl list-unit-files 2>/dev/null | grep -q '^ipsec\.service'; then SWAN_SVC=ipsec
+  else SWAN_SVC=strongswan; fi
+  systemctl enable "$SWAN_SVC" xl2tpd >/dev/null 2>&1 || true
+  ipsec restart >/dev/null 2>&1 || systemctl restart "$SWAN_SVC"
+  systemctl restart xl2tpd
+  sleep 2
+  ss -ulnp 2>/dev/null | grep -q ':500 ' && echo "strongSwan: 运行中（UDP 500/4500 监听中）" || echo "strongSwan: 未监听，查 grep -i charon /var/log/syslog"
+  systemctl is-active --quiet xl2tpd && echo "xl2tpd: 运行中" || echo "xl2tpd: 未运行，查 journalctl -u xl2tpd"
+  echo "自动检测全部公网 IP..."
+  L2TP_LIST=""
+  mapfile -t all_ips < <(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' || true)
+  for ip in "${all_ips[@]}"; do
+    pub=$(curl -s --max-time 8 --interface "$ip" https://api.ip.sb/ip 2>/dev/null || true)
+    [ -n "$pub" ] && L2TP_LIST="${L2TP_LIST}${pub}
+"
+  done
+  [ -n "$L2TP_LIST" ] || L2TP_LIST="$pub_ip
+"
+}
+
+# ============================================================
+case "$MODE" in
+  all)    install_socks5; install_l2tp ;;
+  socks5) install_socks5 ;;
+  l2tp)   install_l2tp ;;
+  *) echo "用法: bash $0 [all|socks5|l2tp|uninstall]"; exit 1 ;;
+esac
+
+echo "========================================"
+echo "安装完成，最终信息如下："
+echo "----------------------------------------"
+if [ "$MODE" = "all" ] || [ "$MODE" = "socks5" ]; then
+  echo "【SOCKS5 节点】IP:端口:用户名:密码"
+  if [ -n "${SOCKS_LIST:-}" ]; then printf "%s" "$SOCKS_LIST"; else echo "（无可用节点，查 EIP 绑定）"; fi
+fi
+if [ "$MODE" = "all" ] || [ "$MODE" = "l2tp" ]; then
+  echo "【L2TP/IPsec】"
+  if [ -n "${L2TP_USER_LIST:-}" ]; then
+    echo "L2TP 节点（服务器IP/用户名/密码）："
+    printf "%s" "$L2TP_USER_LIST"
+    echo "预共享密钥: $vpn_psk"
+  else
+    echo "L2TP 节点（服务器IP/用户名/密码，任选一个 IP 连接）："
+    while IFS= read -r _ip; do
+      [ -n "$_ip" ] && echo "$_ip/$l2tp_user/$l2tp_pass"
+    done <<< "${L2TP_LIST:-$pub_ip}"
+    echo "预共享密钥: $vpn_psk"
+  fi
+fi
+echo "========================================"
+echo "L2TP 两种连法: 连主IP+不同用户名，或连出口IP本身+对应用户名；入口IP不影响出口，出口只认用户名"
+echo "提示: Windows 连不上先改注册表 AssumeUDPEncapsulationContextOnSendRule=2 并重启；云控制台放行 UDP 500/4500/1701"
+echo "卸载: bash $0 uninstall"
