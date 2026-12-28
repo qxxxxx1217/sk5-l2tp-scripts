@@ -17,7 +17,7 @@ l2tp_pass="在这里填L2TP密码"         # ★★★ L2TP 密码 ★★★
 vpn_psk="在这里填预共享密钥"         # ★★★ L2TP 预共享密钥 PSK ★★★
 # L2TP 多用户（同一公网 IP，不同用户名连不同出口；留空=只用上面单个账号）
 # 两种连法都行：连主IP+不同用户名，或连出口IP本身+对应用户名；入口IP不影响出口，出口只认用户名
-# 格式每行一个: "用户名:密码:出口内网IP"  例: "ace1:123:10.0.0.11" "ace2:123:10.0.0.12"
+# 格式每行一个: "出口公网IP/用户名/密码"  例: "203.25.214.250/ace1/123" "36.111.71.97/ace2/123"
 l2tp_users=()
 # ==================================================
 
@@ -51,8 +51,9 @@ if [ -t 0 ] && [ "$MODE" != "uninstall" ]; then
     read -rp "L2TP 密码 [$l2tp_pass]: " _in; [ -n "$_in" ] && l2tp_pass="$_in"
     read -rp "L2TP 预共享密钥 [$vpn_psk]: " _in; [ -n "$_in" ] && vpn_psk="$_in"
     echo "L2TP 多用户（同一公网 IP 不同用户名走不同出口，直接回车结束添加）："
+    echo "  格式: 出口公网IP/用户名/密码  例: 203.25.214.250/ace1/123"
     while true; do
-      read -rp "  添加用户 格式 用户名:密码:出口内网IP（回车结束）: " _u
+      read -rp "  添加用户（回车结束）: " _u
       [ -z "$_u" ] && break
       l2tp_users+=("$_u")
     done
@@ -242,8 +243,20 @@ EOF
   L2TP_USER_LIST=""
   if [ ${#l2tp_users[@]} -gt 0 ]; then
     idx=11
+    # 先建 公网IP -> 内网IP 映射表
+    declare -A pub2priv=()
+    mapfile -t _all_priv < <(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' || true)
+    for _priv in "${_all_priv[@]}"; do
+      _pub=$(curl -s --max-time 8 --interface "$_priv" https://api.ip.sb/ip 2>/dev/null || true)
+      [ -n "$_pub" ] && pub2priv["$_pub"]="$_priv"
+    done
     for entry in "${l2tp_users[@]}"; do
-      u="${entry%%:*}"; rest="${entry#*:}"; pw="${rest%%:*}"; out_ip="${rest##*:}"
+      out_pub="${entry%%/*}"; rest="${entry#*/}"; u="${rest%%/*}"; pw="${rest##*/}"
+      out_ip="${pub2priv[$out_pub]:-}"
+      if [ -z "$out_ip" ]; then
+        echo "警告: 出口公网 IP $out_pub 没找到对应内网 IP，跳过用户 $u（检查该 IP 是否绑在这台机器）"
+        continue
+      fi
       fixed_ip="10.10.10.$idx"; idx=$((idx+1))
       grep -v "^$u[[:space:]]" /etc/ppp/chap-secrets > /etc/ppp/chap-secrets.tmp || true
       mv /etc/ppp/chap-secrets.tmp /etc/ppp/chap-secrets
