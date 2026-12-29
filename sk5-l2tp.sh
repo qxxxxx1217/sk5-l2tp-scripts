@@ -84,23 +84,36 @@ install_socks5() {
     command -v "$cmd" >/dev/null || { echo "需要 $cmd"; exit 1; }
   done
   if ! command -v xray >/dev/null && [ ! -x /usr/local/bin/xray ]; then
-    echo "安装 Xray（官方脚本，国内连不上自动换镜像）..."
-    _xray_ok=0
+    echo "安装 Xray（优先国内镜像直下本体，快）..."
+    case "$(uname -m)" in
+      x86_64|amd64) _arch="64" ;;
+      aarch64|arm64) _arch="arm64-v8a" ;;
+      *) _arch="64" ;;
+    esac
+    _ver="v26.12.22"
+    _zip="/tmp/Xray-linux-${_arch}.zip"
+    _dl=0
     for _src in \
-      "https://github.com/XTLS/Xray-install/raw/main/install-release.sh" \
-      "https://gh-proxy.com/https://github.com/XTLS/Xray-install/raw/main/install-release.sh" \
-      "https://ghfast.top/https://github.com/XTLS/Xray-install/raw/main/install-release.sh"; do
-      echo "  尝试: $_src"
-      if _installer=$(curl -fsSL --connect-timeout 10 --max-time 60 "$_src") && [ -n "$_installer" ]; then
-        # 镜像脚本内部下载 Xray 本体仍走 github，给它套镜像前缀环境
-        if bash -c "$_installer" @ install; then _xray_ok=1; break; fi
-      fi
+      "https://gh-proxy.com/https://github.com/XTLS/Xray-core/releases/download/${_ver}/Xray-linux-${_arch}.zip" \
+      "https://ghfast.top/https://github.com/XTLS/Xray-core/releases/download/${_ver}/Xray-linux-${_arch}.zip" \
+      "https://github.com/XTLS/Xray-core/releases/download/${_ver}/Xray-linux-${_arch}.zip"; do
+      echo "  下载: $_src"
+      if curl -fL --connect-timeout 10 --max-time 300 -o "$_zip" "$_src" && [ -s "$_zip" ]; then _dl=1; break; fi
       echo "  此源失败，换下一个..."
     done
-    if [ "$_xray_ok" != 1 ] || { ! command -v xray >/dev/null && [ ! -x /usr/local/bin/xray ]; }; then
-      echo "错误: Xray 安装失败（多半是国内网络连不上 GitHub）。稍后再试，或先给服务器开代理再跑。"
+    if [ "$_dl" = 1 ]; then
+      command -v unzip >/dev/null || { command -v apt-get >/dev/null && apt-get update -qq && apt-get install -y -qq unzip; command -v yum >/dev/null && yum install -y -q unzip; command -v dnf >/dev/null && dnf install -y -q unzip; }
+      rm -rf /tmp/xray-unzip && mkdir -p /tmp/xray-unzip
+      unzip -o -q "$_zip" -d /tmp/xray-unzip && install -m 755 /tmp/xray-unzip/xray /usr/local/bin/xray
+      mkdir -p /usr/local/share/xray
+      cp -f /tmp/xray-unzip/*.dat /usr/local/share/xray/ 2>/dev/null || true
+      rm -rf /tmp/xray-unzip "$_zip"
+    fi
+    if ! command -v xray >/dev/null && [ ! -x /usr/local/bin/xray ]; then
+      echo "错误: Xray 下载失败（国内网络连不上 GitHub 及镜像）。稍后再试。"
       exit 1
     fi
+    echo "Xray 安装完成: $(/usr/local/bin/xray version 2>/dev/null | head -1)"
   fi
   XRAY_BIN="$(command -v xray || echo /usr/local/bin/xray)"
   "$XRAY_BIN" version | head -1
