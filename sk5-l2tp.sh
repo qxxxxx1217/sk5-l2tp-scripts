@@ -58,35 +58,41 @@ for _priv in "${PRIV_IPS[@]}"; do
     echo "内网 $_priv 未探测到公网出口（查云控制台EIP绑定）"
   fi
 done
-# 自动补齐：控制台虚拟IP可能没下发到机器（如.12-.20机器上只有.11），逐个试加末尾下一个直到无出口
-for _try in $(seq 1 30); do
-_last=$(printf '%s\n' "${PRIV_IPS[@]}" | sort -t. -k4 -n | tail -1)
-_prefix="${_last%.*}"; _oct="${_last##*.}"; _cand="${_prefix}.$((_oct+1))"
-[ "$_oct" -lt 254 ] || break
+# 自动补齐：控制台虚拟IP可能没下发到机器，逐个试加后续IP，失败重试且连续3个无出口才停
+_last=$(printf '%s
+' "${PRIV_IPS[@]}" | sort -t. -k4 -n | tail -1)
+_prefix="${_last%.*}"; _next=$(( ${_last##*.} + 1 )); _fails=0; _added=""
+while [ "$_next" -lt 255 ] && [ "$_fails" -lt 3 ]; do
+  _cand="${_prefix}.${_next}"; _next=$((_next+1))
+  printf '%s
+' "${PRIV_IPS[@]}" | grep -qx "$_cand" && continue
   echo "尝试自动补齐虚拟IP $_cand ..."
   ip addr add "${_cand}/24" dev "$IFACE" 2>/dev/null || true
-  _pub=$(detect_pub "$_cand" || true)
-  if [ -n "$_pub" ] && ! printf '%s\n' "${PRIV2PUB[@]}" | grep -qx "$_pub"; then
-    PRIV_IPS+=("$_cand"); PRIV2PUB["$_cand"]="$_pub"; _n=$((_n+1))
+  _pub=""; for _r in 1 2; do _pub=$(detect_pub "$_cand" || true); [ -n "$_pub" ] && break; sleep 1; done
+  if [ -n "$_pub" ] && ! printf '%s
+' "${PRIV2PUB[@]}" | grep -qx "$_pub"; then
+    PRIV_IPS+=("$_cand"); PRIV2PUB["$_cand"]="$_pub"; _n=$((_n+1)); _fails=0; _added="$_added $_cand"
     echo "已补齐第 $_n 条可联网IP: $_cand -> $_pub"
-    cat > /etc/systemd/system/vip-add.service <<EOF
+  else
+    ip addr del "${_cand}/24" dev "$IFACE" 2>/dev/null || true
+    _fails=$((_fails+1)); echo "$_cand 无公网出口，已撤销（连续失败 $_fails/3）"
+  fi
+done
+if [ -n "$_added" ]; then
+  _cmds=""; for _ip in $_added; do _cmds="${_cmds}/sbin/ip addr add ${_ip}/24 dev $IFACE 2>/dev/null; "; done
+  cat > /etc/systemd/system/vip-add.service <<EOF
 [Unit]
-Description=Add virtual IP $_cand
+Description=Add virtual IPs$_added
 After=network.target
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c "/sbin/ip addr add ${_cand}/24 dev $IFACE 2>/dev/null || /usr/sbin/ip addr add ${_cand}/24 dev $IFACE 2>/dev/null || true"
+ExecStart=/bin/sh -c "$_cmds true"
 RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
 EOF
-    systemctl daemon-reload 2>/dev/null || true; systemctl enable vip-add 2>/dev/null || true
-  else
-    ip addr del "${_cand}/24" dev "$IFACE" 2>/dev/null || true
-    echo "$_cand 无公网出口，已撤销，补齐结束"
-    break
-  fi
-done
+  systemctl daemon-reload 2>/dev/null || true; systemctl enable vip-add 2>/dev/null || true
+fi
 echo "共获取 $_n 条IP，若与弹性IP数量不符，请检查虚拟IP是否按要求配置"
 [ "$_n" -gt 0 ] || { echo "一条可联网IP都没有，退出"; exit 1; }
 
