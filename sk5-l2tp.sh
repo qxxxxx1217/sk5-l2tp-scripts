@@ -287,7 +287,6 @@ conn %default
     keylife=20m
     rekeymargin=3m
     keyingtries=1
-    keyexchange=ikev1
     authby=secret
 
 HDR
@@ -296,17 +295,15 @@ HDR
       _n=$((_n+1))
       cat <<CONN
 conn L2TP-PSK-$_n
-    keyexchange=ikev1
     authby=secret
     auto=add
     rekey=no
     type=transport
     left=$_lip
-    leftid=%any
     leftprotoport=17/1701
     right=%any
-    rightid=%any
     rightprotoport=17/%any
+    rightsubnet=vhost:%priv
     sha2-truncbug=yes
     fragmentation=yes
     mobike=no
