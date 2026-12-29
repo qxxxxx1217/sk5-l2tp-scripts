@@ -7,6 +7,7 @@
 #     bash sk5-l2tp-集成版.sh l2tp     # 只装 L2TP
 #     bash sk5-l2tp-集成版.sh uninstall
 set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a UCF_FORCE_CONFFOLD=1
 
 # ================= ★★★ 在这里填写 =================
 socks_port="在这里填SK5端口"                    # ★★★ SOCKS5 端口 ★★★
@@ -72,7 +73,7 @@ if [ "$MODE" = "all" ] || [ "$MODE" = "l2tp" ]; then
   [ "$vpn_psk" != "在这里填预共享密钥" ] || { echo "先填预共享密钥 PSK"; exit 1; }
 fi
 
-pub_ip=$(curl -s --max-time 8 https://api.ip.sb/ip || true)
+pub_ip=$(curl -s --max-time 5 https://api.ip.sb/ip || true)
 [ -n "$pub_ip" ] || pub_ip=$(hostname -I | awk '{print $1}')
 iface=$(ip route show default | awk '{print $5; exit}')
 echo "公网 IP: $pub_ip  默认网卡: $iface  模式: $MODE"
@@ -102,9 +103,8 @@ install_socks5() {
       echo "  此源失败，换下一个..."
     done
     if [ "$_dl" = 1 ]; then
-      command -v unzip >/dev/null || { command -v apt-get >/dev/null && apt-get update -qq && apt-get install -y -qq unzip; command -v yum >/dev/null && yum install -y -q unzip; command -v dnf >/dev/null && dnf install -y -q unzip; }
       rm -rf /tmp/xray-unzip && mkdir -p /tmp/xray-unzip
-      unzip -o -q "$_zip" -d /tmp/xray-unzip && install -m 755 /tmp/xray-unzip/xray /usr/local/bin/xray
+      python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$_zip" /tmp/xray-unzip && install -m 755 /tmp/xray-unzip/xray /usr/local/bin/xray
       mkdir -p /usr/local/share/xray
       cp -f /tmp/xray-unzip/*.dat /usr/local/share/xray/ 2>/dev/null || true
       rm -rf /tmp/xray-unzip "$_zip"
@@ -160,14 +160,14 @@ EOF
   systemctl daemon-reload
   systemctl enable xray-socks >/dev/null
   systemctl restart xray-socks
-  sleep 2
+  sleep 1
   systemctl is-active --quiet xray-socks || { journalctl -u xray-socks -n 30 --no-pager; exit 1; }
   echo "SOCKS5 服务运行中"
 
   echo "自动检测公网 IP..."
   SOCKS_LIST=""
   for ip in "${bind_ips[@]}"; do
-    pub=$(curl -s --max-time 8 --interface "$ip" https://api.ip.sb/ip 2>/dev/null || true)
+    pub=$(curl -s --max-time 5 --interface "$ip" https://api.ip.sb/ip 2>/dev/null || true)
     if [ -n "$pub" ]; then
       echo "内网 $ip -> 公网 $pub"
       SOCKS_LIST="${SOCKS_LIST}${pub}:$socks_port:$socks_user:$socks_pass
@@ -181,17 +181,17 @@ EOF
 # ============================================================
 install_l2tp() {
   echo "========== 安装 L2TP/IPsec =========="
-  if command -v apt-get >/dev/null; then
-    export DEBIAN_FRONTEND=noninteractive
-    export DEBIAN_FRONTEND=noninteractive
-    apt-get update -y
-    apt-get install -y -o Dpkg::Options::="--force-confold" strongswan xl2tpd ppp iptables
-  elif command -v yum >/dev/null; then
-    yum install -y epel-release || true
-    yum install -y strongswan xl2tpd ppp iptables
+  if command -v ipsec >/dev/null && command -v xl2tpd >/dev/null && command -v pppd >/dev/null; then
+    echo "strongSwan/xl2tpd/ppp 已装，跳过装包"
+  elif command -v apt-get >/dev/null; then
+    apt-get install -y -qq -o Dpkg::Options::="--force-confold" strongswan xl2tpd ppp iptables 2>/dev/null \
+      || { apt-get update -qq && apt-get install -y -qq -o Dpkg::Options::="--force-confold" strongswan xl2tpd ppp iptables; }
   elif command -v dnf >/dev/null; then
-    dnf install -y epel-release || true
-    dnf install -y strongswan xl2tpd ppp iptables
+    dnf install -y -q strongswan xl2tpd ppp iptables 2>/dev/null \
+      || { dnf install -y -q epel-release || true; dnf install -y -q strongswan xl2tpd ppp iptables; }
+  elif command -v yum >/dev/null; then
+    yum install -y -q strongswan xl2tpd ppp iptables 2>/dev/null \
+      || { yum install -y -q epel-release || true; yum install -y -q strongswan xl2tpd ppp iptables; }
   else
     echo "不支持的系统（需要 apt/yum/dnf）"; exit 1
   fi
@@ -276,7 +276,7 @@ EOF
     declare -A pub2priv=()
     mapfile -t _all_priv < <(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' || true)
     for _priv in "${_all_priv[@]}"; do
-      _pub=$(curl -s --max-time 8 --interface "$_priv" https://api.ip.sb/ip 2>/dev/null || true)
+      _pub=$(curl -s --max-time 5 --interface "$_priv" https://api.ip.sb/ip 2>/dev/null || true)
       [ -n "$_pub" ] && pub2priv["$_pub"]="$_priv"
     done
     for entry in "${l2tp_users[@]}"; do
@@ -293,7 +293,7 @@ EOF
       # 该用户流量 SNAT 到指定出口内网 IP（映射到对应公网 IP）
       iptables -t nat -C POSTROUTING -s "$fixed_ip" -o "$iface" -j SNAT --to-source "$out_ip" 2>/dev/null \
         || iptables -t nat -A POSTROUTING -s "$fixed_ip" -o "$iface" -j SNAT --to-source "$out_ip"
-      pub_out=$(curl -s --max-time 8 --interface "$out_ip" https://api.ip.sb/ip 2>/dev/null || echo "$out_ip")
+      pub_out=$(curl -s --max-time 5 --interface "$out_ip" https://api.ip.sb/ip 2>/dev/null || echo "$out_ip")
       L2TP_USER_LIST="${L2TP_USER_LIST}$pub_ip/$u/$pw
 "
       echo "L2TP 用户 $u -> 出口 $out_ip ($pub_out)"
@@ -323,14 +323,14 @@ EOF
   systemctl enable "$SWAN_SVC" xl2tpd >/dev/null 2>&1 || true
   ipsec restart >/dev/null 2>&1 || systemctl restart "$SWAN_SVC"
   systemctl restart xl2tpd
-  sleep 2
+  sleep 1
   ss -ulnp 2>/dev/null | grep -q ':500 ' && echo "strongSwan: 运行中（UDP 500/4500 监听中）" || echo "strongSwan: 未监听，查 grep -i charon /var/log/syslog"
   systemctl is-active --quiet xl2tpd && echo "xl2tpd: 运行中" || echo "xl2tpd: 未运行，查 journalctl -u xl2tpd"
   echo "自动检测全部公网 IP..."
   L2TP_LIST=""
   mapfile -t all_ips < <(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' || true)
   for ip in "${all_ips[@]}"; do
-    pub=$(curl -s --max-time 8 --interface "$ip" https://api.ip.sb/ip 2>/dev/null || true)
+    pub=$(curl -s --max-time 5 --interface "$ip" https://api.ip.sb/ip 2>/dev/null || true)
     [ -n "$pub" ] && L2TP_LIST="${L2TP_LIST}${pub}
 "
   done
