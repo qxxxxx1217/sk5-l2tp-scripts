@@ -84,8 +84,23 @@ install_socks5() {
     command -v "$cmd" >/dev/null || { echo "需要 $cmd"; exit 1; }
   done
   if ! command -v xray >/dev/null && [ ! -x /usr/local/bin/xray ]; then
-    echo "安装 Xray（官方脚本，HTTPS）..."
-    bash -c "$(curl -L https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install
+    echo "安装 Xray（官方脚本，国内连不上自动换镜像）..."
+    _xray_ok=0
+    for _src in \
+      "https://github.com/XTLS/Xray-install/raw/main/install-release.sh" \
+      "https://gh-proxy.com/https://github.com/XTLS/Xray-install/raw/main/install-release.sh" \
+      "https://ghfast.top/https://github.com/XTLS/Xray-install/raw/main/install-release.sh"; do
+      echo "  尝试: $_src"
+      if _installer=$(curl -fsSL --connect-timeout 10 --max-time 60 "$_src") && [ -n "$_installer" ]; then
+        # 镜像脚本内部下载 Xray 本体仍走 github，给它套镜像前缀环境
+        if bash -c "$_installer" @ install; then _xray_ok=1; break; fi
+      fi
+      echo "  此源失败，换下一个..."
+    done
+    if [ "$_xray_ok" != 1 ] || { ! command -v xray >/dev/null && [ ! -x /usr/local/bin/xray ]; }; then
+      echo "错误: Xray 安装失败（多半是国内网络连不上 GitHub）。稍后再试，或先给服务器开代理再跑。"
+      exit 1
+    fi
   fi
   XRAY_BIN="$(command -v xray || echo /usr/local/bin/xray)"
   "$XRAY_BIN" version | head -1
