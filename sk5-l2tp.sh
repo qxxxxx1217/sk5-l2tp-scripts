@@ -183,8 +183,9 @@ install_l2tp() {
   echo "========== 安装 L2TP/IPsec =========="
   if command -v apt-get >/dev/null; then
     export DEBIAN_FRONTEND=noninteractive
+    export DEBIAN_FRONTEND=noninteractive
     apt-get update -y
-    apt-get install -y strongswan xl2tpd ppp iptables
+    apt-get install -y -o Dpkg::Options::="--force-confold" strongswan xl2tpd ppp iptables
   elif command -v yum >/dev/null; then
     yum install -y epel-release || true
     yum install -y strongswan xl2tpd ppp iptables
