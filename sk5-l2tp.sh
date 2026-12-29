@@ -250,6 +250,7 @@ install_l2tp() {
 config setup
     charondebug="ike 1, knl 1, cfg 0"
     uniqueids=no
+    virtual_private=%v4:10.0.0.0/8,%v4:192.168.0.0/16,%v4:172.16.0.0/12
 
 conn %default
     ikelifetime=60m
@@ -276,8 +277,7 @@ conn L2TP-PSK-$_n
     right=%any
     rightid=%any
     rightprotoport=17/%any
-    ike=aes256-sha1-modp1024,aes128-sha1-modp1024,3des-sha1-modp1024,aes256-sha1-modp2048,aes128-sha1-modp2048,3des-sha1-modp2048
-    esp=aes256-sha1,aes128-sha1,3des-sha1,aes256-sha256,aes128-sha256
+    sha2-truncbug=yes
     fragmentation=yes
     mobike=no
     compress=no
