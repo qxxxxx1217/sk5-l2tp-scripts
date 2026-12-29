@@ -46,18 +46,18 @@ if [ -t 0 ] && [ "$MODE" != "uninstall" ]; then
   stty erase '^H' 2>/dev/null || true
   echo "自定义设置（直接回车保持默认，填错按退格删、Ctrl+U 清空整行）："
   if [ "$MODE" = "all" ] || [ "$MODE" = "socks5" ]; then
-    read -rp "SOCKS5 端口 [$socks_port]: " _in; [ -n "$_in" ] && socks_port="$_in"
-    read -rp "SOCKS5 用户名 [$socks_user]: " _in; [ -n "$_in" ] && socks_user="$_in"
-    read -rp "SOCKS5 密码 [$socks_pass]: " _in; [ -n "$_in" ] && socks_pass="$_in"
+    read -erp "SOCKS5 端口 [$socks_port]: " _in; [ -n "$_in" ] && socks_port="$_in"
+    read -erp "SOCKS5 用户名 [$socks_user]: " _in; [ -n "$_in" ] && socks_user="$_in"
+    read -erp "SOCKS5 密码 [$socks_pass]: " _in; [ -n "$_in" ] && socks_pass="$_in"
   fi
   if [ "$MODE" = "all" ] || [ "$MODE" = "l2tp" ]; then
-    read -rp "L2TP 用户名 [$l2tp_user]: " _in; [ -n "$_in" ] && l2tp_user="$_in"
-    read -rp "L2TP 密码 [$l2tp_pass]: " _in; [ -n "$_in" ] && l2tp_pass="$_in"
-    read -rp "L2TP 预共享密钥 [$vpn_psk]: " _in; [ -n "$_in" ] && vpn_psk="$_in"
+    read -erp "L2TP 用户名 [$l2tp_user]: " _in; [ -n "$_in" ] && l2tp_user="$_in"
+    read -erp "L2TP 密码 [$l2tp_pass]: " _in; [ -n "$_in" ] && l2tp_pass="$_in"
+    read -erp "L2TP 预共享密钥 [$vpn_psk]: " _in; [ -n "$_in" ] && vpn_psk="$_in"
     echo "L2TP 多用户（同一公网 IP 不同用户名走不同出口，直接回车结束添加）："
     echo "  格式: 出口公网IP/用户名/密码  例: 203.25.214.250/ace1/123"
     while true; do
-      read -rp "  添加用户（回车结束）: " _u
+      read -erp "  添加用户（回车结束）: " _u
       [ -z "$_u" ] && break
       l2tp_users+=("$_u")
     done
