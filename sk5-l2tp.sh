@@ -143,14 +143,34 @@ install_socks5() {
     _ver="v26.12.22"
     _zip="/tmp/Xray-linux-${_arch}.zip"
     _dl=0
+    # 三个源并行竞速，谁先下完用谁，慢源自动淘汰
+    rm -f /tmp/xray-dl-*.zip
+    _pids=""
+    _i=0
     for _src in \
       "https://gh-proxy.com/https://github.com/XTLS/Xray-core/releases/download/${_ver}/Xray-linux-${_arch}.zip" \
       "https://ghfast.top/https://github.com/XTLS/Xray-core/releases/download/${_ver}/Xray-linux-${_arch}.zip" \
       "https://github.com/XTLS/Xray-core/releases/download/${_ver}/Xray-linux-${_arch}.zip"; do
-      echo "  下载: $_src"
-      if curl -fL --connect-timeout 10 --max-time 300 -o "$_zip" "$_src" && [ -s "$_zip" ]; then _dl=1; break; fi
-      echo "  此源失败，换下一个..."
+      _i=$((_i+1))
+      curl -fsL --connect-timeout 8 --max-time 600 -o "/tmp/xray-dl-${_i}.zip" "$_src" 2>/dev/null &
+      _pids="$_pids $!"
     done
+    echo "  三源并行下载竞速中..."
+    while [ "$_dl" = 0 ]; do
+      _alive=0
+      for _p in $_pids; do kill -0 "$_p" 2>/dev/null && _alive=1; done
+      for _f in /tmp/xray-dl-*.zip; do
+        [ -f "$_f" ] || continue
+        if python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1])" "$_f" 2>/dev/null; then
+          cp "$_f" "$_zip"; _dl=1; break
+        fi
+      done
+      [ "$_dl" = 1 ] && break
+      [ "$_alive" = 0 ] && break
+      sleep 1
+    done
+    for _p in $_pids; do kill "$_p" 2>/dev/null || true; done
+    rm -f /tmp/xray-dl-*.zip
     if [ "$_dl" = 1 ]; then
       rm -rf /tmp/xray-unzip && mkdir -p /tmp/xray-unzip
       python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$_zip" /tmp/xray-unzip && install -m 755 /tmp/xray-unzip/xray /usr/local/bin/xray
