@@ -270,7 +270,7 @@ access control = no
 [lns default]
 ip range = 10.10.10.10-10.10.10.100
 local ip = 10.10.10.1
-require chap = yes
+require chap = no
 refuse pap = yes
 require authentication = yes
 name = L2TP-VPN
@@ -285,6 +285,10 @@ ms-dns 223.5.5.5
 ms-dns 8.8.8.8
 noccp
 auth
+refuse-pap
+refuse-chap
+refuse-mschap
+require-mschap-v2
 idle 1800
 mtu 1280
 mru 1280
