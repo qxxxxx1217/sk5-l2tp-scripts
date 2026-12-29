@@ -251,6 +251,8 @@ conn l2tp-psk-nonat
     rightprotoport=17/%any
     rightsubnet=vhost:%priv
     sha2-truncbug=yes
+    ike=aes256-sha1-modp1024,aes128-sha1-modp1024,3des-sha1-modp1024,aes256-sha256-modp2048,aes128-sha256-modp2048
+    esp=aes256-sha1,aes128-sha1,3des-sha1,aes256-sha256,aes128-sha256
     dpddelay=40
     dpdtimeout=130
     dpdaction=clear
