@@ -61,6 +61,23 @@ ask() {
   printf -v "$var" '%s' "$input"
 }
 
+# ---------- 选择安装模式（无参数时菜单选择） ----------
+if [ -t 0 ] && [ -z "${1:-}" ]; then
+  echo "请选择安装模式："
+  echo "  1. 只装 SOCKS5 (SK5)"
+  echo "  2. 只装 L2TP"
+  echo "  3. 两个都装（默认）"
+  ask "输入 1/2/3（直接回车=3）: " _mode_sel
+  case "$_mode_sel" in
+    1) MODE="socks5" ;;
+    2) MODE="l2tp" ;;
+    3|"") MODE="all" ;;
+    *) echo "输入无效，按两个都装"; MODE="all" ;;
+  esac
+  echo "已选择: $MODE"
+  echo "----------------------------------------"
+fi
+
 # ---------- 运行时自定义（直接回车用上面填的默认值） ----------
 if [ -t 0 ] && [ "$MODE" != "uninstall" ]; then
   echo "自定义设置（直接回车保持默认，填错按退格删、Ctrl+U 清空整行）："
