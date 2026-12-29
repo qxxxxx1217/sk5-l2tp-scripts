@@ -259,8 +259,8 @@ conn L2TP-PSK-$_n
     right=%any
     rightid=%any
     rightprotoport=17/%any
-    ike=aes256-sha256-modp2048,aes256-sha1-modp2048,aes128-sha256-modp2048,aes128-sha1-modp2048,3des-sha1-modp2048,aes256-sha1-modp1024,aes128-sha1-modp1024,3des-sha1-modp1024
-    esp=aes256-sha256,aes256-sha1,aes128-sha256,aes128-sha1,3des-sha1
+    ike=aes256-sha1-modp1024,aes128-sha1-modp1024,3des-sha1-modp1024,aes256-sha1-modp2048,aes128-sha1-modp2048,3des-sha1-modp2048
+    esp=aes256-sha1,aes128-sha1,3des-sha1,aes256-sha256,aes128-sha256
     fragmentation=yes
     mobike=no
     compress=no
