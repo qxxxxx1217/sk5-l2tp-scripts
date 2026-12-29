@@ -113,10 +113,10 @@ install_socks5() {
       echo "错误: Xray 下载失败（国内网络连不上 GitHub 及镜像）。稍后再试。"
       exit 1
     fi
-    echo "Xray 安装完成: $(/usr/local/bin/xray version 2>/dev/null | head -1)"
+    echo "Xray 安装完成"
   fi
   XRAY_BIN="$(command -v xray || echo /usr/local/bin/xray)"
-  "$XRAY_BIN" version | head -1
+  "$XRAY_BIN" version | head -1 || true
 
   mapfile -t bind_ips < <(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' || true)
   [ ${#bind_ips[@]} -gt 0 ] || { echo "没探测到内网 IP"; exit 1; }
