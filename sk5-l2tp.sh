@@ -39,6 +39,16 @@ if [ "$MODE" = "uninstall" ]; then
 fi
 
 
+# 探测某内网 IP 的公网出口：双源重试，防单源超时漏检
+detect_pub() {
+  local priv="$1" pub="" src
+  for src in "https://api.ip.sb/ip" "https://ipinfo.io/ip" "https://api.ipify.org"; do
+    pub=$(curl -s --connect-timeout 3 --max-time 6 --interface "$priv" "$src" 2>/dev/null | tr -d ' \n\r' || true)
+    if echo "$pub" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then echo "$pub"; return 0; fi
+  done
+  return 1
+}
+
 # 自定义输入：逐字读取，退格(DEL/BS两种码)、Ctrl+U清空、Ctrl+C退出都认，不依赖终端设置
 ask() {
   local prompt="$1" var="$2" input="" ch
@@ -206,7 +216,7 @@ EOF
   echo "自动检测公网 IP..."
   SOCKS_LIST=""
   for ip in "${bind_ips[@]}"; do
-    pub=$(curl -s --max-time 5 --interface "$ip" https://api.ip.sb/ip 2>/dev/null || true)
+    pub=$(detect_pub "$ip" || true)
     if [ -n "$pub" ]; then
       echo "内网 $ip -> 公网 $pub"
       SOCKS_LIST="${SOCKS_LIST}${pub}:$socks_port:$socks_user:$socks_pass
@@ -332,7 +342,7 @@ EOF
     declare -A pub2priv=()
     mapfile -t _all_priv < <(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' || true)
     for _priv in "${_all_priv[@]}"; do
-      _pub=$(curl -s --max-time 5 --interface "$_priv" https://api.ip.sb/ip 2>/dev/null || true)
+      _pub=$(detect_pub "$_priv" || true)
       [ -n "$_pub" ] && pub2priv["$_pub"]="$_priv"
     done
     for entry in "${l2tp_users[@]}"; do
@@ -349,7 +359,7 @@ EOF
       # 该用户流量 SNAT 到指定出口内网 IP（映射到对应公网 IP）
       iptables -t nat -C POSTROUTING -s "$fixed_ip" -o "$iface" -j SNAT --to-source "$out_ip" 2>/dev/null \
         || iptables -t nat -A POSTROUTING -s "$fixed_ip" -o "$iface" -j SNAT --to-source "$out_ip"
-      pub_out=$(curl -s --max-time 5 --interface "$out_ip" https://api.ip.sb/ip 2>/dev/null || echo "$out_ip")
+      pub_out=$(detect_pub "$out_ip" || echo "$out_ip")
       L2TP_USER_LIST="${L2TP_USER_LIST}$pub_ip/$u/$pw
 "
       echo "L2TP 用户 $u -> 出口 $out_ip ($pub_out)"
@@ -388,7 +398,7 @@ EOF
   L2TP_LIST=""
   mapfile -t all_ips < <(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' || true)
   for ip in "${all_ips[@]}"; do
-    pub=$(curl -s --max-time 5 --interface "$ip" https://api.ip.sb/ip 2>/dev/null || true)
+    pub=$(detect_pub "$ip" || true)
     [ -n "$pub" ] && L2TP_LIST="${L2TP_LIST}${pub}
 "
   done
