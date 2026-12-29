@@ -41,7 +41,10 @@ fi
 
 # ---------- 运行时自定义（直接回车用上面填的默认值） ----------
 if [ -t 0 ] && [ "$MODE" != "uninstall" ]; then
-  echo "自定义设置（直接回车保持默认）："
+  # 修复退格键删不掉（终端 erase 字符不匹配）：两种退格码都认
+  stty erase '^?' 2>/dev/null || true
+  stty erase '^H' 2>/dev/null || true
+  echo "自定义设置（直接回车保持默认，填错按退格删、Ctrl+U 清空整行）："
   if [ "$MODE" = "all" ] || [ "$MODE" = "socks5" ]; then
     read -rp "SOCKS5 端口 [$socks_port]: " _in; [ -n "$_in" ] && socks_port="$_in"
     read -rp "SOCKS5 用户名 [$socks_user]: " _in; [ -n "$_in" ] && socks_user="$_in"
