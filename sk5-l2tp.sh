@@ -58,10 +58,11 @@ for _priv in "${PRIV_IPS[@]}"; do
     echo "内网 $_priv 未探测到公网出口（查云控制台EIP绑定）"
   fi
 done
-# 自动补齐：控制台虚拟IP可能比机器上多一个（如.12-.20但机器只有.11-.19），试加末尾下一个
+# 自动补齐：控制台虚拟IP可能没下发到机器（如.12-.20机器上只有.11），逐个试加末尾下一个直到无出口
+for _try in $(seq 1 30); do
 _last=$(printf '%s\n' "${PRIV_IPS[@]}" | sort -t. -k4 -n | tail -1)
 _prefix="${_last%.*}"; _oct="${_last##*.}"; _cand="${_prefix}.$((_oct+1))"
-if [ "$_oct" -lt 254 ]; then
+[ "$_oct" -lt 254 ] || break
   echo "尝试自动补齐虚拟IP $_cand ..."
   ip addr add "${_cand}/24" dev "$IFACE" 2>/dev/null || true
   _pub=$(detect_pub "$_cand" || true)
@@ -82,9 +83,10 @@ EOF
     systemctl daemon-reload 2>/dev/null || true; systemctl enable vip-add 2>/dev/null || true
   else
     ip addr del "${_cand}/24" dev "$IFACE" 2>/dev/null || true
-    echo "$_cand 无公网出口，已撤销（控制台没这个虚拟IP就正常）"
+    echo "$_cand 无公网出口，已撤销，补齐结束"
+    break
   fi
-fi
+done
 echo "共获取 $_n 条IP，若与弹性IP数量不符，请检查虚拟IP是否按要求配置"
 [ "$_n" -gt 0 ] || { echo "一条可联网IP都没有，退出"; exit 1; }
 
