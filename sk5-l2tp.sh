@@ -225,7 +225,11 @@ install_l2tp() {
   for f in /proc/sys/net/ipv4/conf/*/rp_filter; do echo 0 > "$f" 2>/dev/null || true; done
 
   [ -f /etc/ipsec.conf ] && cp /etc/ipsec.conf "/etc/ipsec.conf.bak.$(date +%Y%m%d%H%M%S)"
-  cat > /etc/ipsec.conf <<EOF
+  # 每个内网 IP 生成一条 conn：left=%any 在多 IP 机器上只绑默认 IP，
+  # 连其他 IP 会报 no IKE config found，必须逐 IP 写 left
+  mapfile -t _priv_ips < <(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' || true)
+  {
+    cat <<'HDR'
 config setup
     charondebug="ike 1, knl 1, cfg 0"
     uniqueids=no
@@ -238,22 +242,35 @@ conn %default
     keyexchange=ikev1
     authby=secret
 
-conn L2TP-PSK
+HDR
+    _n=0
+    for _lip in "${_priv_ips[@]}"; do
+      _n=$((_n+1))
+      cat <<CONN
+conn L2TP-PSK-$_n
     keyexchange=ikev1
     authby=secret
     auto=add
     rekey=no
     type=transport
-    left=%any
+    left=$_lip
+    leftid=%any
     leftprotoport=17/1701
     right=%any
+    rightid=%any
     rightprotoport=17/%any
     ike=aes256-sha256-modp2048,aes256-sha1-modp2048,aes128-sha256-modp2048,aes128-sha1-modp2048,3des-sha1-modp2048,aes256-sha1-modp1024,aes128-sha1-modp1024,3des-sha1-modp1024
     esp=aes256-sha256,aes256-sha1,aes128-sha256,aes128-sha1,3des-sha1
+    fragmentation=yes
+    mobike=no
+    compress=no
     dpddelay=30
     dpdtimeout=120
     dpdaction=clear
-EOF
+
+CONN
+    done
+  } > /etc/ipsec.conf
   printf '%%any %%any : PSK "%s"\n' "$vpn_psk" > /etc/ipsec.secrets
   chmod 600 /etc/ipsec.secrets
 
@@ -347,6 +364,8 @@ EOF
   systemctl restart xl2tpd
   sleep 1
   ss -ulnp 2>/dev/null | grep -q ':500 ' && echo "strongSwan: 运行中（UDP 500/4500 监听中）" || echo "strongSwan: 未监听，查 grep -i charon /var/log/syslog"
+  _conns=$(ipsec statusall 2>/dev/null | grep -c 'L2TP-PSK' || true)
+  echo "已加载 L2TP 连接配置: ${_conns} 条（应等于内网 IP 数）"
   systemctl is-active --quiet xl2tpd && echo "xl2tpd: 运行中" || echo "xl2tpd: 未运行，查 journalctl -u xl2tpd"
   echo "自动检测全部公网 IP..."
   L2TP_LIST=""
