@@ -39,43 +39,30 @@ detect_pub() {
   return 1
 }
 
-# 全部内网IP
-mapfile -t PRIV_IPS < <(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' || true)
-[ ${#PRIV_IPS[@]} -gt 0 ] || { echo "没探测到内网IP"; exit 1; }
+# 主内网IP：取默认路由源地址，网段前三段自动识别，子网IP固定 .11-.19
 IFACE=$(ip route show default | awk '{print $5; exit}')
-PUB_IP=$(detect_pub "${PRIV_IPS[0]}" || echo "${PRIV_IPS[0]}")
+_main_priv=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1); exit}')
+[ -n "$_main_priv" ] || _main_priv=$(hostname -I | awk '{print $1}')
+[ -n "$_main_priv" ] || { echo "没探测到内网IP"; exit 1; }
+_prefix="${_main_priv%.*}"
+PUB_IP=$(detect_pub "$_main_priv" || echo "$_main_priv")
+echo "主内网IP: $_main_priv  网段: ${_prefix}.0/24  子网IP固定: ${_prefix}.11-${_prefix}.19"
 
-# 探测全部可联网IP（内网->公网映射）
-declare -A PRIV2PUB=()
+# 固定子网 .11-.19：没下发到网卡的自动补加，逐个探测公网出口
+PRIV_IPS=(); declare -A PRIV2PUB=(); _n=0; _added=""
 echo "正在获取可联网IP..."
-_n=0
-for _priv in "${PRIV_IPS[@]}"; do
-  _pub=$(detect_pub "$_priv" || true)
-  if [ -n "$_pub" ]; then
-    PRIV2PUB["$_priv"]="$_pub"; _n=$((_n+1))
-    echo "已获取第 $_n 条可联网IP: $_priv -> $_pub"
-  else
-    echo "内网 $_priv 未探测到公网出口（查云控制台EIP绑定）"
+for _last in $(seq 11 19); do
+  _cand="${_prefix}.${_last}"
+  if ! ip -4 addr show dev "$IFACE" | grep -qw "$_cand"; then
+    ip addr add "${_cand}/24" dev "$IFACE" 2>/dev/null || true
+    _added="$_added $_cand"
   fi
-done
-# 自动补齐：控制台虚拟IP可能没下发到机器，逐个试加后续IP，失败重试且连续3个无出口才停
-_last=$(printf '%s
-' "${PRIV_IPS[@]}" | sort -t. -k4 -n | tail -1)
-_prefix="${_last%.*}"; _next=$(( ${_last##*.} + 1 )); _fails=0; _added=""
-while [ "$_next" -lt 255 ] && [ "$_fails" -lt 3 ]; do
-  _cand="${_prefix}.${_next}"; _next=$((_next+1))
-  printf '%s
-' "${PRIV_IPS[@]}" | grep -qx "$_cand" && continue
-  echo "尝试自动补齐虚拟IP $_cand ..."
-  ip addr add "${_cand}/24" dev "$IFACE" 2>/dev/null || true
   _pub=""; for _r in 1 2; do _pub=$(detect_pub "$_cand" || true); [ -n "$_pub" ] && break; sleep 1; done
-  if [ -n "$_pub" ] && ! printf '%s
-' "${PRIV2PUB[@]}" | grep -qx "$_pub"; then
-    PRIV_IPS+=("$_cand"); PRIV2PUB["$_cand"]="$_pub"; _n=$((_n+1)); _fails=0; _added="$_added $_cand"
-    echo "已补齐第 $_n 条可联网IP: $_cand -> $_pub"
+  if [ -n "$_pub" ] && ! printf '%s\n' "${PRIV2PUB[@]}" | grep -qx "$_pub"; then
+    PRIV_IPS+=("$_cand"); PRIV2PUB["$_cand"]="$_pub"; _n=$((_n+1))
+    echo "已获取第 $_n 条可联网IP: $_cand -> $_pub"
   else
-    ip addr del "${_cand}/24" dev "$IFACE" 2>/dev/null || true
-    _fails=$((_fails+1)); echo "$_cand 无公网出口，已撤销（连续失败 $_fails/3）"
+    echo "内网 $_cand 未探测到公网出口（查云控制台EIP绑定）"
   fi
 done
 if [ -n "$_added" ]; then
