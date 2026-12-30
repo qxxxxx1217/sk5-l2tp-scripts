@@ -48,10 +48,13 @@ _prefix="${_main_priv%.*}"
 PUB_IP=$(detect_pub "$_main_priv" || echo "$_main_priv")
 echo "主内网IP: $_main_priv  网段: ${_prefix}.0/24  子网IP固定: ${_prefix}.11-${_prefix}.19"
 
-# 固定子网 .11-.19：没下发到网卡的自动补加，逐个探测公网出口
+# 固定子网 .11-.19 + 主内网IP本身：没下发到网卡的自动补加，逐个探测公网出口
 PRIV_IPS=(); declare -A PRIV2PUB=(); _n=0; _added=""
 echo "正在获取可联网IP..."
-for _last in $(seq 11 19); do
+_main_last="${_main_priv##*.}"
+_list=""; for _l in $(seq 11 19); do _list="$_list $_l"; done
+case " $_list " in *" $_main_last "*) ;; *) _list="$_main_last $_list" ;; esac
+for _last in $_list; do
   _cand="${_prefix}.${_last}"
   if ! ip -4 addr show dev "$IFACE" | grep -qw "$_cand"; then
     ip addr add "${_cand}/24" dev "$IFACE" 2>/dev/null || true
