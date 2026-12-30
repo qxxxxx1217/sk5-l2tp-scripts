@@ -113,12 +113,12 @@ fi
 MODE="${MODE:-all}"
 
 # ---------- 自定义设置（唯一需要输入的部分） ----------
-socks_port=2026; socks_user=""; socks_pass=""
+socks_port=""; socks_user=""; socks_pass=""
 l2tp_pass=""; vpn_psk=""
 if [ -t 0 ]; then
   echo "自定义设置（填错按退格删、Ctrl+U清空整行）："
   if [ "$MODE" = "all" ] || [ "$MODE" = "socks5" ]; then
-    ask "SOCKS5 端口 [2026]: " _in; [ -n "$_in" ] && socks_port="$_in"
+    ask "SOCKS5 端口: " socks_port
     ask "SOCKS5 用户名: " socks_user
     ask "SOCKS5 密码: " socks_pass
   fi
@@ -128,7 +128,7 @@ if [ -t 0 ]; then
   fi
 fi
 if [ "$MODE" = "all" ] || [ "$MODE" = "socks5" ]; then
-  [ -n "$socks_user" ] && [ -n "$socks_pass" ] || { echo "SOCKS5 用户名/密码不能为空"; exit 1; }
+  [ -n "$socks_port" ] && [ -n "$socks_user" ] && [ -n "$socks_pass" ] || { echo "SOCKS5 端口/用户名/密码不能为空"; exit 1; }
 fi
 if [ "$MODE" = "all" ] || [ "$MODE" = "l2tp" ]; then
   [ -n "$l2tp_pass" ] && [ -n "$vpn_psk" ] || { echo "L2TP 密码/预共享密钥不能为空"; exit 1; }
