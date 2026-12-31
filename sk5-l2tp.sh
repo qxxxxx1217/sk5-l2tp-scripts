@@ -281,6 +281,26 @@ conn l2tp-psk-nonat
     dpddelay=40
     dpdtimeout=130
     dpdaction=clear
+
+# IKEv2：Windows选「自动」时先试IKEv2，加此段才能连；EAP-MSCHAPv2账号与L2TP共用userN
+conn ikev2-eap
+    keyexchange=ikev2
+    authby=secret
+    left=%any
+    leftsubnet=0.0.0.0/0
+    leftid=%any
+    right=%any
+    rightauth=eap-mschapv2
+    rightsourceip=10.10.10.0/24
+    rightdns=223.5.5.5,8.8.8.8
+    rightsendcert=never
+    eap_identity=%any
+    ike=aes256-sha256-modp2048,aes128-sha256-modp2048,aes256-sha1-modp1024,aes128-sha1-modp1024,3des-sha1-modp1024
+    esp=aes256-sha256,aes128-sha256,aes256-sha1,aes128-sha1,3des-sha1
+    dpddelay=40
+    dpdtimeout=130
+    dpdaction=clear
+    auto=add
 EOF
   printf '%%any %%any : PSK "%s"\n' "$vpn_psk" > /etc/ipsec.secrets
   chmod 600 /etc/ipsec.secrets
@@ -336,6 +356,7 @@ EOF
     _fixed="10.10.10.$((10+_idx))"
     echo "创建第 $_idx 个: $_user -> 出口 $_pub"
     echo "$_user L2TP-VPN $l2tp_pass $_fixed" >> /etc/ppp/chap-secrets
+    printf '%s %%any : EAP "%s"\n' "$_user" "$l2tp_pass" >> /etc/ipsec.secrets
     iptables -t nat -C POSTROUTING -s "$_fixed" -o "$IFACE" -j SNAT --to-source "$_priv" 2>/dev/null \
       || iptables -t nat -A POSTROUTING -s "$_fixed" -o "$IFACE" -j SNAT --to-source "$_priv"
     L2TP_LIST="${L2TP_LIST}ip地址  $PUB_IP  用户名 $_user 密码  $l2tp_pass  预共享秘钥  $vpn_psk  对应公网ip  $_pub
